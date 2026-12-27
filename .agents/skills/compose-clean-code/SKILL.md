@@ -326,8 +326,9 @@ grep -rnE "Color\(0x" --include="*.kt" app/src/main | grep -v "designsystem/Colo
 
 ---
 
-## 14. Pre-PR Verification Checklist
+## 14. Pre-PR Quality Gate & Live Verification Checklist
 
+- [ ] **Live UI Verification**: Real app installed and launched on emulator/device; changed screens, controls, and interactions exercised and captured via screenshots/logcat. Lints, tests, and previews do not verify UI.
 - [ ] **Architecture**: Screen cleanly split into `XRoute` (ViewModel wiring) and stateless `XScreen`.
 - [ ] **Modifiers**: Every layout composable provides `modifier: Modifier = Modifier` as first-optional param, applied to root element only.
 - [ ] **Zero Logic in Composition**: No business logic, IO, calculations, or coroutine launches in the composition body.

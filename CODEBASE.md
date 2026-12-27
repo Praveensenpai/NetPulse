@@ -1,4 +1,4 @@
-# CODEBASE.md: netpulse Semantic Digest
+# CODEBASE.md: NetPulse Semantic Digest
 
 > **Notice**: AI-optimized semantic index. Do not write narrative prose. Keep token density high.
 
@@ -21,9 +21,10 @@ Entrypoint ──> CLI/Parser ──> Domain Logic ──> Infra/IO
 3. **Persistence / I/O**: Domain logic calls infra for disk/terminal I/O.
 4. **Exit**: Graceful termination with standard exit codes.
 
-## 5. Verification Commands
+## 5. Build, Test & Lint Gates (Not Runtime Verification)
 ```bash
 make build
 make test
 shellcheck *.sh
+# Gates only; verify changed behavior by running the app/binary/UI.
 ```
