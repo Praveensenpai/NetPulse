@@ -22,7 +22,7 @@ Zero wake locks, microsecond kernel `/proc/net/dev` polling, and automatic scree
 
 ---
 
-## ⚡ Architecture & Zero-Drain Engine
+## Architecture & Zero-Drain Engine
 
 Most internet speed monitors needlessly drain battery by holding wake locks, running unbounded background threads, or continuing to poll while the phone is locked. **NetPulse** operates with a zero-drain battery design:
 
@@ -61,26 +61,26 @@ Most internet speed monitors needlessly drain battery by holding wake locks, run
 
 ---
 
-## ✨ Features
+## Features
 
-### 🚀 Real-Time Speed Telemetry
+### Real-Time Speed Telemetry
 - **Dynamic Status Bar Speed Icon**: Renders live numeric speed directly in the status bar icon tray.
 - **Bilingual Speed Units**: Instant switching between bytes (`B/s`, `KB/s`, `MB/s`, `GB/s`) and bits (`bps`, `Kbps`, `Mbps`, `Gbps`).
 - **Download & Upload Split**: Separate indicators for incoming and outgoing throughput.
 
-### 📱 Samsung One UI Aesthetic & Integration
+### Samsung One UI Aesthetic & Integration
 - **Material 3 One UI Styling**: Curated squircle cards, high-contrast indicators, and seamless dark mode.
 - **Samsung Quick Panel Tile**: Dedicated `TileService` allowing one-tap toggle from the Quick Settings drop-down.
 - **Samsung Battery Guide**: In-app guidance and one-tap shortcuts to configure "Unrestricted" battery usage in One UI Device Care.
 - **Floating Mini Overlay**: Optional draggable HUD badge (`SYSTEM_ALERT_WINDOW`) for gaming and streaming.
 
-### 📊 Daily Data Consumption Ledger
+### Daily Data Consumption Ledger
 - **Mobile vs Wi-Fi Breakdown**: Tracks and persists today's mobile cellular traffic separate from home/office Wi-Fi.
 - **Local DataStore Persistence**: Zero cloud sync, zero telemetry tracking, 100% private and on-device.
 
 ---
 
-## 🪄 Installation
+## Installation
 
 Download the signed release APK directly from the GitHub Releases page:
 
@@ -93,7 +93,7 @@ Or download the `.apk` from the [latest release](https://github.com/Praveensenpa
 
 ---
 
-## 🛠️ Build & Verification
+## Build & Verification
 
 NetPulse adheres to strict clean-code architecture, with pure logic extracted from Android types so speed calculation, label compaction, day-key arithmetic, and traffic delta accounting are covered by unit tests.
 
@@ -121,6 +121,6 @@ Generated APKs are located at:
 
 ---
 
-## 📄 License
+## License
 
 NetPulse is open source software released under the [MIT License](LICENSE).
