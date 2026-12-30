@@ -1,126 +1,64 @@
 <div align="center">
 
-# 脈速 (NetPulse)
-### Ultra-Low Power Internet Speed Meter for Samsung One UI
+# NetPulse
 
-[![CI](https://img.shields.io/github/actions/workflow/status/Praveensenpai/NetPulse/ci.yml?branch=main&label=CI&style=flat-square)](https://github.com/Praveensenpai/NetPulse/actions)
-[![Release](https://img.shields.io/github/v/release/Praveensenpai/NetPulse?style=flat-square&color=2D68FF)](https://github.com/Praveensenpai/NetPulse/releases)
-[![Android](https://img.shields.io/badge/Android-13%2B%20(API%2033%2B)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://developer.android.com)
-[![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
-[![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+**A battery-friendly live internet speed meter for Samsung Galaxy and Android phones.**
 
-<br/>
+[![Download APK](https://img.shields.io/badge/Download-Latest_APK-3DDC84?style=for-the-badge&logo=android&logoColor=1e1e2e)](https://github.com/Praveensenpai/NetPulse/releases/latest)
+[![Quick Start](https://img.shields.io/badge/Quick_Start-Install-89b4fa?style=for-the-badge&logo=github&logoColor=1e1e2e)](#quick-start)
+[![Report Issue](https://img.shields.io/badge/Support-Issues-f38ba8?style=for-the-badge&logo=github&logoColor=1e1e2e)](https://github.com/Praveensenpai/NetPulse/issues)
 
-**A precision network speed monitor engineered from the ground up for Samsung Galaxy devices.**  
-Zero wake locks, microsecond kernel `/proc/net/dev` polling, and automatic screen-off suspension.
-
-<br/>
-
-<img src="docs/showcase.svg" alt="NetPulse Showcase" width="100%" />
+![Release](https://img.shields.io/github/v/release/Praveensenpai/NetPulse?style=flat-square&color=cba6f7)
+![CI](https://img.shields.io/github/actions/workflow/status/Praveensenpai/NetPulse/ci.yml?branch=main&label=CI&style=flat-square&color=a6e3a1)
+![Android](https://img.shields.io/badge/Android-13%2B-3DDC84?style=flat-square&logo=android&logoColor=black)
+![License](https://img.shields.io/badge/License-MIT-89b4fa?style=flat-square)
 
 </div>
 
 ---
 
-## Architecture & Zero-Drain Engine
+## <img src="https://api.iconify.design/lucide/smartphone.svg?color=%23cba6f7" width="18" height="18" align="absmiddle" /> Showcase
 
-Most internet speed monitors needlessly drain battery by holding wake locks, running unbounded background threads, or continuing to poll while the phone is locked. **NetPulse** operates with a zero-drain battery design:
-
-```
-                      ┌───────────────────────────────────────┐
-                      │    Kernel /proc/net/dev Statistics    │
-                      └──────────────────┬────────────────────┘
-                                         │  (Sub-millisecond read)
-                                         ▼
-                      ┌───────────────────────────────────────┐
-                      │        TrafficDataSource (1Hz)        │
-                      └──────────────────┬────────────────────┘
-                                         │
-               ┌─────────────────────────┴─────────────────────────┐
-               ▼                                                   ▼
- ┌───────────────────────────┐                       ┌───────────────────────────┐
- │   Screen State Receiver   │                       │    Network Monitor Hook   │
- │   • Display Off: PAUSE    │                       │   • Airplane / Off: PAUSE │
- │   • Display On:  RESUME   │                       │   • Online: Distribute    │
- └───────────────────────────┘                       └─────────────┬─────────────┘
-                                                                   │
-                                           ┌───────────────────────┴───────────────────────┐
-                                           ▼                                               ▼
-                             ┌───────────────────────────┐                   ┌───────────────────────────┐
-                             │  Status Bar Notification  │                   │   Daily Usage Ledger      │
-                             │  • Dynamic Speed Icon     │                   │   • Mobile vs Wi-Fi       │
-                             │  • Low-Priority Silent    │                   │   • Local DataStore       │
-                             └───────────────────────────┘                   └───────────────────────────┘
-```
-
-### Key Battery Optimizations
-- **Zero-Wake Screen-Off Suspension**: A dynamic `ScreenStateReceiver` halts the coroutine tick the instant the display shuts off. Zero CPU wakes while locked.
-- **Microsecond Kernel Telemetry**: Queries `TrafficStats.getTotalRxBytes()` and `getTotalTxBytes()`, avoiding heavy packet capture or VPN tunnels.
-- **Zero WakeLocks**: Never claims `PARTIAL_WAKE_LOCK`. Runs strictly within foreground service execution limits.
-- **Network-Aware Polling**: Pauses updates automatically when disconnected or in Airplane mode.
+<div align="center">
+  <img src="docs/showcase.svg" alt="NetPulse showcase" width="100%" />
+</div>
 
 ---
 
-## Features
+## <img src="https://api.iconify.design/lucide/sparkles.svg?color=%23cba6f7" width="18" height="18" align="absmiddle" /> Features
 
-### Real-Time Speed Telemetry
-- **Dynamic Status Bar Speed Icon**: Renders live numeric speed directly in the status bar icon tray.
-- **Bilingual Speed Units**: Instant switching between bytes (`B/s`, `KB/s`, `MB/s`, `GB/s`) and bits (`bps`, `Kbps`, `Mbps`, `Gbps`).
-- **Download & Upload Split**: Separate indicators for incoming and outgoing throughput.
-
-### Samsung One UI Aesthetic & Integration
-- **Material 3 One UI Styling**: Curated squircle cards, high-contrast indicators, and seamless dark mode.
-- **Samsung Quick Panel Tile**: Dedicated `TileService` allowing one-tap toggle from the Quick Settings drop-down.
-- **Samsung Battery Guide**: In-app guidance and one-tap shortcuts to configure "Unrestricted" battery usage in One UI Device Care.
-- **Floating Mini Overlay**: Optional draggable HUD badge (`SYSTEM_ALERT_WINDOW`) for gaming and streaming.
-
-### Daily Data Consumption Ledger
-- **Mobile vs Wi-Fi Breakdown**: Tracks and persists today's mobile cellular traffic separate from home/office Wi-Fi.
-- **Local DataStore Persistence**: Zero cloud sync, zero telemetry tracking, 100% private and on-device.
+| | Feature | What it does |
+| :---: | :--- | :--- |
+| <img src="https://api.iconify.design/lucide/gauge.svg?color=%2389b4fa" width="16" height="16" /> | **Live Speed Icon** | Shows real-time download and upload speed right in the status bar. |
+| <img src="https://api.iconify.design/lucide/battery.svg?color=%23a6e3a1" width="16" height="16" /> | **Zero-Drain Design** | Pauses automatically when your screen turns off or goes offline. |
+| <img src="https://api.iconify.design/lucide/bar-chart-2.svg?color=%23f9e2af" width="16" height="16" /> | **Daily Usage** | Separates today's mobile data from Wi-Fi on your device. |
+| <img src="https://api.iconify.design/lucide/toggle-right.svg?color=%23cba6f7" width="16" height="16" /> | **Quick Settings Tile** | Toggle the meter on or off with one tap from the Quick Panel. |
+| <img src="https://api.iconify.design/lucide/layers.svg?color=%2389b4fa" width="16" height="16" /> | **Floating Mini Badge** | Optional draggable speed pill for gaming and video apps. |
 
 ---
 
-## Installation
+## <img src="https://api.iconify.design/lucide/download.svg?color=%2389b4fa" width="18" height="18" align="absmiddle" /> Quick Start
 
-Download the signed release APK directly from the GitHub Releases page:
+Download the `.apk` from [Latest Releases](https://github.com/Praveensenpai/NetPulse/releases/latest) and tap to install on Android 13+.
 
-```bash
-# Download latest signed release APK via GitHub CLI
-gh release download --pattern "*.apk"
-```
-
-Or download the `.apk` from the [latest release](https://github.com/Praveensenpai/NetPulse/releases/latest), transfer it to your device, and tap to install.
-
----
-
-## Build & Verification
-
-NetPulse adheres to strict clean-code architecture, with pure logic extracted from Android types so speed calculation, label compaction, day-key arithmetic, and traffic delta accounting are covered by unit tests.
-
-The Android SDK location is resolved from `ANDROID_HOME` (or a local `local.properties`, which is gitignored):
+Or fetch it with the GitHub CLI:
 
 ```bash
-export ANDROID_HOME="$HOME/Android/Sdk"
-export ANDROID_SDK_ROOT="$ANDROID_HOME"
+gh release download -R Praveensenpai/NetPulse --pattern "*.apk"
 ```
+
+<details>
+<summary>Build from source</summary>
 
 ```bash
-# 1. Run automated unit test suite
-./gradlew testDebugUnitTest --no-daemon
-
-# 2. Assemble Debug APK
-./gradlew assembleDebug --no-daemon
-
-# 3. Assemble Signed Release APK
-./gradlew assembleRelease --no-daemon
+git clone https://github.com/Praveensenpai/NetPulse.git
+cd NetPulse && ./gradlew assembleDebug --no-daemon
 ```
 
-Generated APKs are located at:
-- `app/build/outputs/apk/debug/app-debug.apk`
-- `app/build/outputs/apk/release/app-release.apk`
+</details>
 
 ---
 
 ## License
 
-NetPulse is open source software released under the [MIT License](LICENSE).
+MIT License · [Praveensenpai](https://github.com/Praveensenpai)
