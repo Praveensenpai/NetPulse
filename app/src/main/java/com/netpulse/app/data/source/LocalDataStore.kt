@@ -1,8 +1,10 @@
 package com.netpulse.app.data.source
 
 import android.content.Context
+import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -10,6 +12,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.netpulse.app.core.Constants
+import com.netpulse.app.core.retryMonitoringFailures
 import com.netpulse.app.domain.model.DailyUsage
 import com.netpulse.app.domain.model.MeterPreferences
 import com.netpulse.app.domain.model.UsageHistory
@@ -49,11 +52,12 @@ class LocalDataStore(private val context: Context) {
         val LIFETIME_HOTSPOT = longPreferencesKey("lifetime_hotspot")
     }
 
-    val meterPreferencesFlow: Flow<MeterPreferences> = context.preferencesDataStore.data.map { prefs ->
-        meterPreferencesOf(prefs)
-    }
+    val meterPreferencesFlow: Flow<MeterPreferences> = context.preferencesDataStore.data
+        .retryMonitoringFailures(::logReadFailure)
+        .map { prefs -> meterPreferencesOf(prefs) }
 
-    suspend fun getMeterPreferences(): MeterPreferences = meterPreferencesFlow.first()
+    suspend fun getMeterPreferences(): MeterPreferences =
+        meterPreferencesOf(context.preferencesDataStore.data.first())
 
     /**
      * Applies [transform] to the stored preferences inside one transaction.
@@ -113,7 +117,7 @@ class LocalDataStore(private val context: Context) {
         val mobileKey = longPreferencesKey("usage_${dateKey}_mobile")
         val wifiKey = longPreferencesKey("usage_${dateKey}_wifi")
         val hotspotKey = longPreferencesKey("usage_${dateKey}_hotspot")
-        return context.usageDataStore.data.map { prefs ->
+        return context.usageDataStore.data.retryMonitoringFailures(::logReadFailure).map { prefs ->
             DailyUsage(
                 dateKey = dateKey,
                 mobileBytes = prefs[mobileKey] ?: 0L,
@@ -135,7 +139,7 @@ class LocalDataStore(private val context: Context) {
             clock = System::currentTimeMillis,
             zoneProvider = ZoneId::systemDefault
         ).flatMapLatest { dateKey ->
-            context.usageDataStore.data.map { prefs ->
+            context.usageDataStore.data.retryMonitoringFailures(::logReadFailure).map { prefs ->
                 UsageAggregator.aggregate(
                     days = readDays(prefs),
                     todayKey = dateKey,
@@ -143,6 +147,10 @@ class LocalDataStore(private val context: Context) {
                 )
             }
         }
+
+    private fun logReadFailure(error: Throwable) {
+        Log.w("NetPulseStore", "Could not read saved usage or preferences; retrying", error)
+    }
 
     private fun readDays(prefs: Preferences): List<DailyUsage> =
         prefs.asMap().keys
@@ -188,30 +196,16 @@ class LocalDataStore(private val context: Context) {
             prefs[PrefKeys.LIFETIME_MOBILE] = (prefs[PrefKeys.LIFETIME_MOBILE] ?: 0L) + mobileDelta
             prefs[PrefKeys.LIFETIME_WIFI] = (prefs[PrefKeys.LIFETIME_WIFI] ?: 0L) + wifiDelta
             prefs[PrefKeys.LIFETIME_HOTSPOT] = (prefs[PrefKeys.LIFETIME_HOTSPOT] ?: 0L) + hotspotDelta
+            pruneOldUsage(prefs, dateKey)
         }
-        pruneOldUsage(dateKey)
+        lastPrunedDayKey = dateKey
     }
 
-    /**
-     * Drops usage buckets older than [DayKeys.RETENTION_DAYS].
-     *
-     * A pair of keys is written per day and nothing reads a past day, so
-     * without this the preferences file grows forever. That file is rewritten
-     * in full on every [addUsage], which runs on the 1 Hz service loop, so the
-     * cost of dead days is paid continuously rather than once.
-     *
-     * Runs at most once per day: the retention window only changes at
-     * midnight, so re-scanning on every tick would be pure overhead.
-     */
-    private suspend fun pruneOldUsage(todayKey: String) {
+    /** Prune in the same transaction as the ledger write, at most once per day. */
+    private fun pruneOldUsage(prefs: MutablePreferences, todayKey: String) {
         if (lastPrunedDayKey == todayKey) return
-        context.usageDataStore.edit { prefs ->
-            val stale = DayKeys.keysToPrune(prefs.asMap().keys.map { it.name }, todayKey)
-            // Usage values are always Long, so removing through the same key
-            // factory keeps this type-safe without casting Preferences.Key<*>.
-            stale.forEach { prefs.remove(longPreferencesKey(it)) }
-        }
-        lastPrunedDayKey = todayKey
+        val stale = DayKeys.keysToPrune(prefs.asMap().keys.map { it.name }, todayKey)
+        stale.forEach { prefs.remove(longPreferencesKey(it)) }
     }
 
     /**
@@ -252,6 +246,7 @@ class LocalDataStore(private val context: Context) {
         val mobileKey = longPreferencesKey("usage_${dateKey}_mobile")
         val hotspotKey = longPreferencesKey("usage_${dateKey}_hotspot")
         context.usageDataStore.edit { prefs ->
+            pruneOldUsage(prefs, dateKey)
             val curHotspot = prefs[hotspotKey] ?: 0L
             if (accurateHotspotBytes <= curHotspot) return@edit
             val diff = accurateHotspotBytes - curHotspot
@@ -265,5 +260,6 @@ class LocalDataStore(private val context: Context) {
             prefs[PrefKeys.LIFETIME_HOTSPOT] = curLifetimeHotspot + diff
             prefs[PrefKeys.LIFETIME_MOBILE] = (curLifetimeMobile - diff).coerceAtLeast(0L)
         }
+        lastPrunedDayKey = dateKey
     }
 }

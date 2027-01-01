@@ -31,7 +31,7 @@
 | :---: | :--- | :--- |
 | <img src="https://api.iconify.design/lucide/gauge.svg?color=%2389b4fa" width="16" height="16" /> | **Live Speed Icon** | Shows real-time download and upload speed right in the status bar. |
 | <img src="https://api.iconify.design/lucide/battery.svg?color=%23a6e3a1" width="16" height="16" /> | **Zero-Drain Design** | Pauses automatically when your screen turns off or goes offline. |
-| <img src="https://api.iconify.design/lucide/bar-chart-2.svg?color=%23f9e2af" width="16" height="16" /> | **Daily Usage** | Separates today's mobile data from Wi-Fi on your device. |
+| <img src="https://api.iconify.design/lucide/bar-chart-2.svg?color=%23f9e2af" width="16" height="16" /> | **Daily Usage** | Tracks mobile, Wi-Fi, and hotspot usage in daily history. |
 | <img src="https://api.iconify.design/lucide/toggle-right.svg?color=%23cba6f7" width="16" height="16" /> | **Quick Settings Tile** | Toggle the meter on or off with one tap from the Quick Panel. |
 | <img src="https://api.iconify.design/lucide/layers.svg?color=%2389b4fa" width="16" height="16" /> | **Floating Mini Badge** | Optional draggable speed pill for gaming and video apps. |
 

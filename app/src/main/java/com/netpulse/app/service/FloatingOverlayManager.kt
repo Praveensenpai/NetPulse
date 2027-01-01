@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -23,6 +24,11 @@ class FloatingOverlayManager(private val context: Context) {
     private var overlayView: TextView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var isShowing = false
+
+    fun dispose() {
+        mainHandler.removeCallbacksAndMessages(null)
+        hide()
+    }
 
     fun canDrawOverlays(): Boolean = Settings.canDrawOverlays(context)
 
@@ -40,13 +46,7 @@ class FloatingOverlayManager(private val context: Context) {
         val params = layoutParams ?: return
         if (params.alpha == alpha) return
         params.alpha = alpha
-        overlayView?.let {
-            try {
-                windowManager.updateViewLayout(it, params)
-            } catch (_: IllegalArgumentException) {
-                // View already detached; the next reconcile re-adds it.
-            }
-        }
+        updateLayout(params)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -102,7 +102,7 @@ class FloatingOverlayManager(private val context: Context) {
                 MotionEvent.ACTION_MOVE -> {
                     params.x = initialX + (event.rawX - initialTouchX).toInt()
                     params.y = initialY + (event.rawY - initialTouchY).toInt()
-                    overlayView?.let { windowManager.updateViewLayout(it, params) }
+                    updateLayout(params)
                     true
                 }
                 else -> false
@@ -119,6 +119,17 @@ class FloatingOverlayManager(private val context: Context) {
             return
         }
         isShowing = true
+    }
+
+    private fun updateLayout(params: WindowManager.LayoutParams) {
+        val view = overlayView ?: return
+        try {
+            windowManager.updateViewLayout(view, params)
+        } catch (error: RuntimeException) {
+            // The window can be detached or permission revoked while dragging it.
+            Log.w("FloatingOverlay", "Overlay layout unavailable", error)
+            hide()
+        }
     }
 
     fun updateSpeed(

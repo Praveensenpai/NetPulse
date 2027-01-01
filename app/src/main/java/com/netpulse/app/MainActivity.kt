@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -36,6 +37,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.netpulse.app.core.Constants
+import com.netpulse.app.core.recoverMonitoringFailure
 import com.netpulse.app.service.NetPulseService
 import com.netpulse.app.ui.guide.BatteryGuideRoute
 import com.netpulse.app.ui.home.HomeRoute
@@ -59,15 +61,13 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         lifecycleScope.launch {
-            val prefs = NetPulseApp.instance.preferencesRepository.getPreferences()
-            if (prefs.isServiceEnabled) {
-                val intent = Intent(this@MainActivity, NetPulseService::class.java).apply {
-                    action = Constants.ACTION_START_SERVICE
-                }
-                try {
+            recoverMonitoringFailure({ Log.w("NetPulse", "Could not start monitoring", it) }) {
+                val prefs = NetPulseApp.instance.preferencesRepository.getPreferences()
+                if (prefs.isServiceEnabled) {
+                    val intent = Intent(this@MainActivity, NetPulseService::class.java).apply {
+                        action = Constants.ACTION_START_SERVICE
+                    }
                     startForegroundService(intent)
-                } catch (e: Exception) {
-                    e.printStackTrace()
                 }
             }
         }

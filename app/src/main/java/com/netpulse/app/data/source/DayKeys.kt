@@ -36,7 +36,7 @@ internal object DayKeys {
      */
     const val RETENTION_DAYS = 35
 
-    private val USAGE_KEY = Regex("""^usage_(\d{4}-\d{2}-\d{2})_(?:mobile|wifi)$""")
+    private val USAGE_KEY = Regex("""^usage_(\d{4}-\d{2}-\d{2})_(?:mobile|wifi|hotspot)$""")
 
     /**
      * How long the ticker sleeps before re-reading the clock.

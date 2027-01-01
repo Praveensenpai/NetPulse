@@ -4,7 +4,7 @@
 Before planning, coding, or making any changes to this project, **always** run the following five steps in order. This ensures rules, skills, and the CODEBASE.md semantic index are current:
 
 1. **`karakuri update`**: Update the karakuri binary and embedded rules/skills.
-2. **`karakuri ensure .`**: Install or refresh the generic guardrails and stack-matching skills (Rust, Python, Mobile, Shell) for this project.
+2. **`karakuri ensure .`**: Install or refresh the generic guardrails and stack-matching skills (Rust, Python, C++, Mobile, Shell) for this project.
 3. **`karakuri install -g -r -y && karakuri install -p -r -y`**: Refresh global and local rule files (`AGENTS.md`, `GEMINI.md`, `.agents/rules/`) without pulling in optional skills.
 4. **`karakuri digest .`**: Generate/update the main `CODEBASE.md` semantic index (module listings, functions, types, build/test/lint commands).
 5. **`karakuri audit .`**: Audit the codebase against clean-code rules and documentation standards.
@@ -75,7 +75,8 @@ Before writing, modifying, or refactoring code in any specific language or frame
   - **Zero Tolerance**: Zero warning suppressions (no `#[allow(...)]`, `#![allow(...)]`, `#[expect(...)]`, or `#![expect(...)]`), no `unwrap()`/`expect()` in prod, no old `mod.rs` (use modern `foldername.rs`), 0 compiler/clippy warnings.
   - **Role-Based Architecture**: `domain/`, `infra/`, `api/`.
   - **DRY & Idiomatic**: Centralize shared logic, use traits and guard clauses.
-  - **Low-Local-CPU Offloading**: Check `.github/workflows/` on Rust repos and add `fmt`/`clippy`/`test` CI steps if missing. Prefer `rbuild` (`--check`, `--clippy`, `--test`, `-i`) or GitHub Actions CI over heavy local `cargo` builds/tests, and pull released binaries from GitHub Releases when updating the local system binary.
+  - **Low-Local-CPU Offloading**: Check `.github/workflows/` on Rust repos and add `fmt`/`clippy`/`test` CI steps if missing. Prefer GitHub Actions CI over heavy local `cargo` builds/tests, and pull released binaries from GitHub Releases when updating the local system binary.
+  - **Build Time, Size & CI Efficiency**: Measure with `readelf`/`cargo tree -e features`; add `[profile.release]` (`strip = "symbols"`, `panic = "abort"`, `lto = "thin"`, `opt-level = "s"` or `3`), `[profile.dev]` (`debug = "line-tables-only"`, `[profile.dev.package."*"] debug = 0`), trim unused default crate features, use `mold` on Linux `x86_64`, add `paths-ignore` for docs/assets in `ci.yml`, and combine macOS targets into one `macos-latest` release job.
 - **Python Projects** (`skills/build-tooling/python-clean-code/`):
   - **Tooling**: Exclusively managed via `uv` (no raw `pip`).
   - **Typing & Formatting**: 100% type annotations, automated `ruff check --fix`, import sorting (`isort`), and `ruff format` on every change.
@@ -84,6 +85,11 @@ Before writing, modifying, or refactoring code in any specific language or frame
   - **Errors as Values**: Functions that can fail return typed `Result[T, E]`; never `None` or bare `Exception`.
   - **Boundary-Only Catches**: `try/except` lives solely in boundary functions and `main`; core logic never raises.
   - **Exit-Code Mapping**: `main` returns `0` ok, `1` runtime error, `2` usage/validation error, `130` interrupted.
+- **C++ Projects** (`skills/build-tooling/cpp-clean-code/`):
+  - **Hard Limits**: <400 lines/file (300 soft), <60 lines/fn (40 soft), max 4 parameters, max 3 nesting depth.
+  - **Zero Tolerance**: Modern C++20/23, no raw owning `new`/`delete`, no C-style casts, no `using namespace std;` in headers, zero warnings under `-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror`, no blind `NOLINT`/diagnostic suppressions, zero UB.
+  - **Efficiency Defaults**: RAII and Rule of Zero/Five, `std::unique_ptr` over `std::shared_ptr`, `std::string_view`/`std::span`, `reserve()`, contiguous containers on hot paths, `constexpr`/`consteval`, `[[nodiscard]]`, profile before micro-optimizing.
+  - **Build & CI Efficiency**: Target-based CMake 3.20+ with Ninja, `ccache`/`sccache`, `mold`/`lld` on Linux, `CMAKE_EXPORT_COMPILE_COMMANDS=ON`, Release optimization + LTO + strip, and CI `clang-format`/`clang-tidy`/ASan+UBSan(+TSan) checks.
 - **Jetpack Compose Projects** (`skills/mobile-dev/compose-clean-code/`):
   - **Hard Limits**: <400 lines/file (300 soft), <60 lines/composable (40 soft), max 5 parameters, max 3 nesting depth, max 6 modifier chain.
   - **Zero Tolerance**: Zero emojis in UI/layouts (strictly use Google Material theme icons, defaulting to Material icons if unspecified), no business logic/IO/coroutines in composition, modifier first-optional on root only, no ViewModel passing to children, immutable collections only, no `@Suppress` on Compose lints, stable lazy list keys.

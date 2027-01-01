@@ -185,4 +185,16 @@ class DayKeysTest {
         assertThat(DayKeys.keysToPrune(keys, "2026-11-01", retentionDays = 2))
             .containsExactly("usage_2026-10-30_wifi")
     }
+    @Test
+    fun `hotspot-only day appears in history`() {
+        assertThat(DayKeys.dateOfUsageKey("usage_2026-11-01_hotspot").toString())
+            .isEqualTo("2026-11-01")
+    }
+
+    @Test
+    fun `retention removes expired hotspot keys and preserves current ones`() {
+        val keys = setOf("usage_2026-09-27_hotspot", "usage_2026-09-28_hotspot", "lifetime_hotspot")
+        assertThat(DayKeys.keysToPrune(keys, "2026-11-01"))
+            .containsExactly("usage_2026-09-27_hotspot")
+    }
 }
