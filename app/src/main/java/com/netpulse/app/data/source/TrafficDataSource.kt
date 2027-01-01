@@ -17,14 +17,8 @@ class TrafficDataSource(
     private val trafficStatsProvider: TrafficStatsProvider = SystemTrafficStatsProvider,
     private val tetheredInterfacesProvider: () -> List<String> = { emptyList() }
 ) {
-    // Mutated from two threads: sample/peek/consume run on the polling loop's
-    // Dispatchers.Default scope, while reset and catchUp come from the service
-    // callbacks on the main thread. Cancellation is cooperative, so a tick that
-    // is already running keeps going after stopMonitoring() nulls the job and
-    // can overlap the next catchUp(). The fields below are a read-modify-write
-    // set, so without exclusion two callers can count the same bytes twice or
-    // drop an increment entirely. Every public method is @Synchronized; the
-    // call rate is 1 Hz, so the monitor is uncontended in practice.
+    // Counters are touched from worker and service dispatchers. Keep every
+    // read-modify-write operation atomic, including baseline and delta resets.
     private var lastRxBytes = -1L
     private var lastTxBytes = -1L
     private var lastTimestampMs = 0L

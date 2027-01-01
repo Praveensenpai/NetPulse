@@ -3,8 +3,10 @@ package com.netpulse.app.service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import com.netpulse.app.NetPulseApp
 import com.netpulse.app.core.Constants
+import com.netpulse.app.core.recoverMonitoringFailure
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -17,18 +19,15 @@ class BootReceiver : BroadcastReceiver() {
             return
         }
         val pending = goAsync()
-        CoroutineScope(Dispatchers.Default).launch {
+        CoroutineScope(Dispatchers.IO).launch {
             try {
-                val prefs = NetPulseApp.instance.preferencesRepository.getPreferences()
-                if (prefs.isServiceEnabled && prefs.startOnBoot) {
-                    val serviceIntent = Intent(context, NetPulseService::class.java).apply {
-                        this.action = Constants.ACTION_START_SERVICE
-                    }
-                    // Background FGS starts can be refused by the platform; never crash.
-                    try {
+                recoverMonitoringFailure({ Log.w("NetPulseBoot", "Could not start monitoring", it) }) {
+                    val prefs = NetPulseApp.instance.preferencesRepository.getPreferences()
+                    if (prefs.isServiceEnabled && prefs.startOnBoot) {
+                        val serviceIntent = Intent(context, NetPulseService::class.java).apply {
+                            this.action = Constants.ACTION_START_SERVICE
+                        }
                         context.startForegroundService(serviceIntent)
-                    } catch (_: Exception) {
-                        // Device blocks the start; user can open the app manually.
                     }
                 }
             } finally {

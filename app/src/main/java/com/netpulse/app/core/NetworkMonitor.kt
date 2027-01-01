@@ -8,9 +8,14 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.util.Log
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import java.net.NetworkInterface
 
 enum class ActiveNetworkType {
@@ -32,27 +37,27 @@ class NetworkMonitor(private val context: Context) {
     private val connectivityManager =
         context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
 
-    fun observeConnection(): Flow<NetworkConnection> = callbackFlow {
+    fun observeConnection(): Flow<NetworkConnection> = callbackFlow<Unit> {
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                trySend(getCurrentConnection())
+                trySend(Unit)
             }
 
             override fun onLost(network: Network) {
-                trySend(getCurrentConnection())
+                trySend(Unit)
             }
 
             override fun onCapabilitiesChanged(
                 network: Network,
                 networkCapabilities: NetworkCapabilities
             ) {
-                trySend(getCurrentConnection())
+                trySend(Unit)
             }
         }
 
         val tetherReceiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context?, intent: Intent?) {
-                trySend(getCurrentConnection())
+                trySend(Unit)
             }
         }
 
@@ -61,16 +66,36 @@ class NetworkMonitor(private val context: Context) {
             .build()
 
         connectivityManager.registerNetworkCallback(request, callback)
-        val filter = IntentFilter(ACTION_TETHER_STATE_CHANGED)
-        context.registerReceiver(tetherReceiver, filter)
-        trySend(getCurrentConnection())
+        var receiverRegistered = false
+        try {
+            context.registerReceiver(
+                tetherReceiver,
+                IntentFilter(ACTION_TETHER_STATE_CHANGED),
+                Context.RECEIVER_EXPORTED
+            )
+            receiverRegistered = true
+            trySend(Unit)
+            awaitClose()
+        } finally {
+            unregisterCallback(callback)
+            if (receiverRegistered) unregisterTetherReceiver(tetherReceiver)
+        }
+    }.conflate().map { getCurrentConnection() }.flowOn(Dispatchers.IO)
+        .retryMonitoringFailures { error -> Log.w(TAG, "Network observation failed; retrying", error) }
 
-        awaitClose {
+    private fun unregisterCallback(callback: ConnectivityManager.NetworkCallback) {
+        try {
             connectivityManager.unregisterNetworkCallback(callback)
-            try {
-                context.unregisterReceiver(tetherReceiver)
-            } catch (_: Exception) {
-            }
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Could not unregister network callback", error)
+        }
+    }
+
+    private fun unregisterTetherReceiver(receiver: BroadcastReceiver) {
+        try {
+            context.unregisterReceiver(receiver)
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Could not unregister tether receiver", error)
         }
     }
 
@@ -132,6 +157,7 @@ class NetworkMonitor(private val context: Context) {
     }
 
     companion object {
+        private const val TAG = "NetworkMonitor"
         private const val ACTION_TETHER_STATE_CHANGED = "android.net.conn.TETHER_STATE_CHANGED"
         private const val EXTRA_ACTIVE_TETHER = "tetherArray"
         private const val EXTRA_ACTIVE_LOCAL_ONLY = "activeArray"

@@ -7,29 +7,39 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
+import android.util.Log
 import com.netpulse.app.NetPulseApp
 import com.netpulse.app.core.Constants
 import com.netpulse.app.core.TelemetryManager
+import com.netpulse.app.core.recoverMonitoringFailure
+import com.netpulse.app.core.retryMonitoringFailures
+import com.netpulse.app.data.source.TrafficDataSource
 import com.netpulse.app.domain.model.DailyUsage
 import com.netpulse.app.domain.model.MeterPreferences
 import com.netpulse.app.domain.model.SpeedSnapshot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class NetPulseService : Service() {
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private var pollingJob: Job? = null
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val pollingLoop = PollingLoop(
+        refreshMs = Constants.DEFAULT_REFRESH_INTERVAL_MS,
+        onFailure = { error -> Log.w(TAG, "Polling failed; retrying", error) }
+    )
+    private var started = false
+    private var isTethering = false
+    private lateinit var trafficDataSource: TrafficDataSource
     private var currentPreferences = MeterPreferences()
     private var todayUsage = DailyUsage(dateKey = "")
     private var lastTetherSyncMs = 0L
+    private var lastNotificationVisible: Boolean? = null
 
     /** Last [MeterPreferences.pauseWhenScreenOff] the loop was reconciled for. */
     private var lastPauseWhenScreenOff: Boolean? = null
@@ -57,6 +67,9 @@ class NetPulseService : Service() {
         val app = NetPulseApp.instance
         notificationManager = SpeedNotificationManager(this)
         overlayManager = FloatingOverlayManager(this)
+        trafficDataSource = TrafficDataSource(
+            tetheredInterfacesProvider = app.networkMonitor::getActiveTetheredInterfaces
+        )
 
         screenReceiver = ScreenStateReceiver(
             onScreenOff = { onScreenStateChanged(screenOn = false) },
@@ -65,11 +78,22 @@ class NetPulseService : Service() {
         screenReceiver.register(this)
 
         serviceScope.launch {
-            app.networkMonitor.observeConnection().collect {
-                reconcilePolling()
-            }
+            app.networkMonitor.observeConnection()
+                .collect { connection ->
+                    isTethering = connection.isTethering
+                    reconcilePolling()
+                }
         }
-
+        serviceScope.launch {
+            pollingLoop.run(
+                onResume = { reset ->
+                    withContext(Dispatchers.IO) {
+                        if (reset) trafficDataSource.reset() else trafficDataSource.catchUp()
+                    }
+                },
+                tick = { pollOnce(app) }
+            )
+        }
         observeConfiguration(app)
     }
 
@@ -81,12 +105,21 @@ class NetPulseService : Service() {
                 return START_NOT_STICKY
             }
             else -> {
-                startForegroundWithNotification()
-                if (shouldPoll(currentPreferences.pauseWhenScreenOff, isScreenOn)) {
-                    startMonitoring()
-                } else {
+                try {
+                    startForegroundWithNotification()
+                } catch (error: RuntimeException) {
+                    Log.w(TAG, "Cannot enter foreground", error)
                     stopMonitoring()
+                    stopSelf()
+                    return START_NOT_STICKY
                 }
+                started = true
+                lastNotificationVisible = currentPreferences.showNotification
+                overlayManager.syncVisibility(
+                    currentPreferences.showFloatingOverlay,
+                    currentPreferences.overlayAlpha
+                )
+                reconcilePolling()
             }
         }
         return START_STICKY
@@ -105,7 +138,7 @@ class NetPulseService : Service() {
             notificationManager.buildServiceNotification()
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
                 Constants.NOTIFICATION_ID,
                 initialNotification,
@@ -123,106 +156,62 @@ class NetPulseService : Service() {
                 app.usageRepository.observeTodayUsage()
             ) { prefs, usage ->
                 Pair(prefs, usage)
-            }.collect { (prefs, usage) ->
-                val prevPrefs = currentPreferences
-                currentPreferences = prefs
-                todayUsage = usage
+            }.retryMonitoringFailures(::logRecovery).collect { (prefs, usage) ->
+                applyConfiguration(prefs, usage)
+            }
+        }
+    }
 
-                if (!prefs.isServiceEnabled) {
-                    stopMonitoring()
-                    stopSelf()
-                    return@collect
-                }
+    private suspend fun applyConfiguration(prefs: MeterPreferences, usage: DailyUsage) {
+        currentPreferences = prefs
+        todayUsage = usage
+        if (!prefs.isServiceEnabled) {
+            stopMonitoring()
+            stopSelf()
+            return
+        }
+        if (!started) return
 
-                // Always reconcile: the overlay may have been enabled before the
-                // permission was granted, in which case no state transition fires.
-                overlayManager.syncVisibility(prefs.showFloatingOverlay, prefs.overlayAlpha)
-
-                // onStartCommand decides whether to poll before this flow has
-                // emitted, so it can only read the in-memory default
-                // (pauseWhenScreenOff = true). A start that happens while the
-                // display is already dark would therefore stay paused even when
-                // the stored preference says not to pause, and nothing would
-                // revisit that decision until the screen cycled. Reconcile as
-                // soon as the real value is known.
-                if (lastPauseWhenScreenOff != prefs.pauseWhenScreenOff ||
-                    lastMonitorWhenTethering != prefs.monitorWhenTethering) {
-                    lastPauseWhenScreenOff = prefs.pauseWhenScreenOff
-                    lastMonitorWhenTethering = prefs.monitorWhenTethering
-                    reconcilePolling()
-                }
-
-                // Turning the live readout off must replace the stale speed text,
-                // otherwise the shade keeps showing a frozen value.
-                if (prevPrefs.showNotification != prefs.showNotification) {
-                    if (prefs.showNotification) {
-                        pushNotification(TelemetryManager.currentSpeed.value)
-                    } else {
-                        notificationManager.updateNotification(
-                            notificationManager.buildServiceNotification()
-                        )
-                    }
-                }
+        overlayManager.syncVisibility(prefs.showFloatingOverlay, prefs.overlayAlpha)
+        if (lastPauseWhenScreenOff != prefs.pauseWhenScreenOff ||
+            lastMonitorWhenTethering != prefs.monitorWhenTethering) {
+            lastPauseWhenScreenOff = prefs.pauseWhenScreenOff
+            lastMonitorWhenTethering = prefs.monitorWhenTethering
+            reconcilePolling()
+        }
+        if (lastNotificationVisible != prefs.showNotification) {
+            recoverMonitoringFailure(::logRecovery) {
+                pushNotification(TelemetryManager.currentSpeed.value)
             }
         }
     }
 
     private fun onScreenStateChanged(screenOn: Boolean) = applyPolling(screenOn)
 
-    /**
-     * Aligns the polling loop with the current preference and display state.
-     *
-     * Safe to call repeatedly: [startMonitoring] returns early when the job is
-     * already running, and cancelling an idle job is a no-op. Reads the display
-     * state live because this runs when preferences arrive, and no broadcast
-     * will ever report the state the screen is already in.
-     */
+    /** All lifecycle transitions run on Main; PollingLoop joins a paused session before resuming. */
     private fun reconcilePolling() = applyPolling(isScreenOn)
 
     private fun applyPolling(screenOn: Boolean) {
-        if (!currentPreferences.isServiceEnabled) return
-        val isTethering = NetPulseApp.instance.networkMonitor.isTetheringActive()
-        if (shouldPoll(
-                pauseWhenScreenOff = currentPreferences.pauseWhenScreenOff,
-                screenOn = screenOn,
-                isTetheringActive = isTethering,
-                monitorWhenTethering = currentPreferences.monitorWhenTethering
-            )
-        ) {
-            startMonitoring()
-        } else {
-            pollingJob?.cancel()
-            pollingJob = null
-        }
+        pollingLoop.setActive(started && currentPreferences.isServiceEnabled && shouldPoll(
+            pauseWhenScreenOff = currentPreferences.pauseWhenScreenOff,
+            screenOn = screenOn,
+            isTetheringActive = isTethering,
+            monitorWhenTethering = currentPreferences.monitorWhenTethering
+        ))
     }
 
-    private fun startMonitoring() {
-        if (pollingJob?.isActive == true) return
-        val app = NetPulseApp.instance
-        // Resuming after a screen-off pause must not erase the bytes that moved
-        // while polling was stopped. Re-baseline and keep the gap for the ledger
-        // instead of dropping the baseline outright.
-        app.trafficDataSource.catchUp()
-
-        pollingJob = serviceScope.launch {
-            while (isActive) {
-                val snapshot = app.trafficDataSource.sample()
-                TelemetryManager.updateSpeed(snapshot)
-
-                recordConsumption(app)
-                syncTetheringStats(app)
-                pushNotification(snapshot)
-
-                if (currentPreferences.showFloatingOverlay) {
-                    overlayManager.updateSpeed(
-                        snapshot,
-                        unitInBits = currentPreferences.unitInBits,
-                        showUpload = currentPreferences.showUploadSpeed
-                    )
-                }
-
-                delay(Constants.DEFAULT_REFRESH_INTERVAL_MS)
-            }
+    private suspend fun pollOnce(app: NetPulseApp) {
+        val snapshot = withContext(Dispatchers.IO) { trafficDataSource.sample() }
+        TelemetryManager.updateSpeed(snapshot)
+        recoverMonitoringFailure(::logRecovery) { recordConsumption(app) }
+        recoverMonitoringFailure(::logRecovery) { syncTetheringStats(app) }
+        recoverMonitoringFailure(::logRecovery) { pushNotification(snapshot) }
+        if (currentPreferences.showFloatingOverlay) {
+            overlayManager.updateSpeed(
+                snapshot,
+                unitInBits = currentPreferences.unitInBits,
+                showUpload = currentPreferences.showUploadSpeed
+            )
         }
     }
 
@@ -233,10 +222,10 @@ class NetPulseService : Service() {
      * holds the bytes for the next tick instead of discarding them.
      */
     private suspend fun recordConsumption(app: NetPulseApp) {
-        val delta = app.trafficDataSource.peekDelta()
+        val delta = trafficDataSource.peekDelta()
         if (delta.totalBytes <= 0L && delta.hotspotBytes <= 0L) return
 
-        val conn = app.networkMonitor.getCurrentConnection()
+        val conn = withContext(Dispatchers.IO) { app.networkMonitor.getCurrentConnection() }
         when (
             val attribution = attributeUsage(
                 type = conn.type,
@@ -247,24 +236,30 @@ class NetPulseService : Service() {
             )
         ) {
             is UsageAttribution.Record -> {
-                app.trafficDataSource.consumeDelta()
-                app.usageRepository.recordUsage(
-                    mobileDelta = attribution.mobileBytes,
-                    wifiDelta = attribution.wifiBytes,
-                    hotspotDelta = attribution.hotspotBytes
+                commitUsage(
+                    write = {
+                        app.usageRepository.recordUsage(
+                            mobileDelta = attribution.mobileBytes,
+                            wifiDelta = attribution.wifiBytes,
+                            hotspotDelta = attribution.hotspotBytes
+                        )
+                    },
+                    consume = { trafficDataSource.consumeDelta() }
                 )
             }
             UsageAttribution.Hold -> Unit
-            UsageAttribution.Drop -> app.trafficDataSource.consumeDelta()
+            UsageAttribution.Drop -> trafficDataSource.consumeDelta()
         }
     }
 
     private suspend fun syncTetheringStats(app: NetPulseApp) {
-        val nowMs = System.currentTimeMillis()
+        val nowMs = SystemClock.elapsedRealtime()
         if (nowMs - lastTetherSyncMs < 3000L) return
         lastTetherSyncMs = nowMs
-        if (app.networkMonitor.isTetheringActive()) {
-            val tetherBytes = app.tetheringStatsProvider.queryTodayTetheringBytes()
+        if (isTethering) {
+            val tetherBytes = withContext(Dispatchers.IO) {
+                app.tetheringStatsProvider.queryTodayTetheringBytes()
+            }
             if (tetherBytes > 0L) {
                 app.usageRepository.syncHotspotUsage(tetherBytes)
             }
@@ -272,7 +267,13 @@ class NetPulseService : Service() {
     }
 
     private fun pushNotification(snapshot: SpeedSnapshot) {
-        if (!currentPreferences.showNotification) return
+        if (!currentPreferences.showNotification) {
+            if (lastNotificationVisible != false) {
+                notificationManager.updateNotification(notificationManager.buildServiceNotification())
+                lastNotificationVisible = false
+            }
+            return
+        }
         val notification = notificationManager.buildNotification(
             speed = snapshot,
             usage = todayUsage,
@@ -281,26 +282,33 @@ class NetPulseService : Service() {
             useDynamicIcon = currentPreferences.showStatusBarIcon
         )
         notificationManager.updateNotification(notification)
+        lastNotificationVisible = true
     }
 
     private fun stopMonitoring() {
-        pollingJob?.cancel()
-        pollingJob = null
-        // A stopped service drops the byte baseline: bytes moved while the user
-        // had monitoring switched off are not ours to attribute. Pauses, which
-        // keep the service alive, go through catchUp() instead.
-        NetPulseApp.instance.trafficDataSource.reset()
+        started = false
+        // Reset before the next session, after any in-flight tick has joined.
+        pollingLoop.stop()
         TelemetryManager.reset()
         overlayManager.hide()
     }
 
     override fun onDestroy() {
-        stopMonitoring()
-        screenReceiver.unregister(this)
         serviceScope.cancel()
+        stopMonitoring()
+        overlayManager.dispose()
+        screenReceiver.unregister(this)
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
 
+    private fun logRecovery(error: Throwable) {
+        Log.w(TAG, "Monitoring operation failed; retrying", error)
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private companion object {
+        const val TAG = "NetPulseService"
+    }
 }

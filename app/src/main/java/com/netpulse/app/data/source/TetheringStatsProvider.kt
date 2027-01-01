@@ -40,12 +40,15 @@ class TetheringStatsProvider(
                     nowMs,
                     NetworkStats.Bucket.UID_TETHERING
                 )
-                val bucket = NetworkStats.Bucket()
-                while (stats.hasNextBucket()) {
-                    stats.getNextBucket(bucket)
-                    totalBytes += bucket.rxBytes + bucket.txBytes
+                try {
+                    val bucket = NetworkStats.Bucket()
+                    while (stats.hasNextBucket()) {
+                        if (!stats.getNextBucket(bucket)) break
+                        totalBytes += bucket.rxBytes + bucket.txBytes
+                    }
+                } finally {
+                    stats.close()
                 }
-                stats.close()
             } catch (_: Exception) {
             }
         }

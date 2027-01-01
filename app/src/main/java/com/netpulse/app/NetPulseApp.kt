@@ -6,7 +6,6 @@ import com.netpulse.app.data.repository.PreferencesRepositoryImpl
 import com.netpulse.app.data.repository.UsageRepositoryImpl
 import com.netpulse.app.data.source.LocalDataStore
 import com.netpulse.app.data.source.TetheringStatsProvider
-import com.netpulse.app.data.source.TrafficDataSource
 import com.netpulse.app.domain.repository.PreferencesRepository
 import com.netpulse.app.domain.repository.UsageRepository
 import com.netpulse.app.service.SpeedNotificationManager
@@ -18,8 +17,6 @@ class NetPulseApp : Application() {
     lateinit var preferencesRepository: PreferencesRepository
         private set
     lateinit var usageRepository: UsageRepository
-        private set
-    lateinit var trafficDataSource: TrafficDataSource
         private set
     lateinit var networkMonitor: NetworkMonitor
         private set
@@ -35,9 +32,6 @@ class NetPulseApp : Application() {
         usageRepository = UsageRepositoryImpl(localDataStore)
         networkMonitor = NetworkMonitor(this)
         tetheringStatsProvider = TetheringStatsProvider(this)
-        trafficDataSource = TrafficDataSource(
-            tetheredInterfacesProvider = { networkMonitor.getActiveTetheredInterfaces() }
-        )
 
         SpeedNotificationManager.createNotificationChannel(this)
     }
